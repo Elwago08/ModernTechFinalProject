@@ -43,8 +43,8 @@ jobs:
       contents: read
       id-token: write
     env:
-      PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
-      REGION: ${{ vars.GCP_REGION }}
+      project_id: ${{ secrets.GCP_PROJECT_ID }}
+      REGION: ${{ secrets.GCP_REGION }}
       AR_REPOSITORY: ${{ vars.ARTIFACT_REGISTRY_REPOSITORY }}
       SERVICE: ${{ vars.CLOUD_RUN_SERVICE }}
       INSTANCE_CONNECTION_NAME: ${{ vars.CLOUD_SQL_INSTANCE_CONNECTION_NAME }}
@@ -67,13 +67,13 @@ jobs:
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
         with:
-          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
 
       - name: Set up Google Cloud CLI
         uses: google-github-actions/setup-gcloud@v2
         with:
-          project_id: ${{ vars.GCP_PROJECT_ID }}
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
 
       - name: Build and push container image
         run: |
@@ -87,7 +87,7 @@ jobs:
         run: |
           gcloud run jobs deploy "${SERVICE}-init" \
             --image="$IMAGE" \
-            --region="$REGION" \
+            --region ${{ secrets.GCP_REGION }} \
             --service-account="$RUNTIME_SERVICE_ACCOUNT" \
             --set-cloudsql-instances="$INSTANCE_CONNECTION_NAME" \
             --set-secrets="DATABASE_URL=game-ratings-database-url:latest,SECRET_KEY=game-ratings-secret-key:latest" \
@@ -99,14 +99,14 @@ jobs:
       - name: Initialize database
         run: |
           gcloud run jobs execute "${SERVICE}-init" \
-            --region="$REGION" \
+            --region ${{ secrets.GCP_REGION }} \
             --wait
 
       - name: Deploy web service
         run: |
           gcloud run deploy "$SERVICE" \
             --image="$IMAGE" \
-            --region="$REGION" \
+            --region ${{ secrets.GCP_REGION }} \
             --platform=managed \
             --allow-unauthenticated \
             --port=8080 \
