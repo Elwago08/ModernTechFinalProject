@@ -8,6 +8,7 @@
   </head>
   <body>
     <main>
+      {% include "_account_nav.html" %}
       <h1>My Library</h1>
       <p>Keep track of your games and ratings.</p>
       <p><a class="primary-link" href="{{ url_for('add_game_form') }}">Add a game</a></p>
@@ -57,6 +58,7 @@
                     {% if entry.rating %}View rating{% else %}Rate game{% endif %}
                   </a>
                   <form action="{{ url_for('remove_game', entry_id=entry.id) }}" method="post">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button class="remove-button" type="submit" aria-label="Remove {{ entry.game.title }} from library">Remove</button>
                   </form>
                 </div>

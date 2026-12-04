@@ -8,6 +8,7 @@
   </head>
   <body>
     <main>
+      {% include "_account_nav.html" %}
       <nav aria-label="Main navigation">
         <a href="{{ url_for('index') }}">Back to library</a>
       </nav>
@@ -25,6 +26,7 @@
       {% endwith %}
 
       <form action="{{ url_for('add_game') }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label for="title">Game name</label>
         <div class="form-row">
           <input id="title" name="title" type="text" maxlength="200" required>

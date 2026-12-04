@@ -1,0 +1,7 @@
+<header class="account-nav">
+  <span>Signed in as <strong>{{ current_user.username }}</strong></span>
+  <form action="{{ url_for('logout') }}" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">Log out</button>
+  </form>
+</header>

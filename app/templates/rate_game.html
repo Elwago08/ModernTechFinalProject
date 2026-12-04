@@ -8,6 +8,7 @@
   </head>
   <body>
     <main>
+      {% include "_account_nav.html" %}
       <nav aria-label="Main navigation">
         <a href="{{ url_for('index') }}">Back to library</a>
       </nav>
@@ -25,6 +26,7 @@
       {% endwith %}
 
       <form action="{{ url_for('save_game_rating', entry_id=entry.id) }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         {% for category in categories %}
           <div class="rating-field">
             <label for="score-{{ loop.index }}">{{ category }}</label>

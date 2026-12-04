@@ -4,6 +4,7 @@ from pathlib import Path
 
 from app import create_app, db
 from app.models import Game, LibraryEntry, Rating, RatingCriterion, User
+from werkzeug.security import check_password_hash
 
 
 class AppTests(unittest.TestCase):
@@ -13,12 +14,24 @@ class AppTests(unittest.TestCase):
         self.app = create_app(
             {
                 "TESTING": True,
+                "WTF_CSRF_ENABLED": False,
                 "SQLALCHEMY_DATABASE_URI": f"sqlite:///{database_path.as_posix()}",
             }
         )
         self.client = self.app.test_client()
         result = self.app.test_cli_runner().invoke(args=["init-db"])
         self.assertEqual(result.exit_code, 0, result.output)
+        response = self.client.post(
+            "/register",
+            data={
+                "username": "alice",
+                "email": "alice@example.com",
+                "password": "a-strong-password-123",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            self.user_id = User.query.filter_by(username="alice").one().id
 
     def tearDown(self):
         with self.app.app_context():
@@ -34,6 +47,182 @@ class AppTests(unittest.TestCase):
         self.assertIn(b"My Library", response.data)
         self.assertIn(b"Add a game", response.data)
         self.assertIn(b"No games yet", response.data)
+
+    def test_registration_creates_account_with_hashed_password_and_signs_in(self):
+        with self.app.app_context():
+            user = db.session.get(User, self.user_id)
+            self.assertNotEqual(user.password_hash, "a-strong-password-123")
+            self.assertTrue(
+                check_password_hash(user.password_hash, "a-strong-password-123")
+            )
+
+        response = self.client.get("/")
+        self.assertIn(b"alice", response.data)
+
+    def test_auth_forms_include_csrf_tokens(self):
+        registration_page = self.app.test_client().get("/register")
+        login_page = self.app.test_client().get("/login")
+
+        self.assertIn(b'name="csrf_token"', registration_page.data)
+        self.assertIn(b'name="csrf_token"', login_page.data)
+
+    def test_registration_rejects_duplicate_username_and_email_case_insensitively(self):
+        duplicate_username = self.app.test_client()
+        response = duplicate_username.post(
+            "/register",
+            data={
+                "username": "ALICE",
+                "email": "another@example.com",
+                "password": "another-strong-password",
+            },
+        )
+        self.assertEqual(response.headers["Location"], "/register")
+
+        duplicate_email = self.app.test_client()
+        response = duplicate_email.post(
+            "/register",
+            data={
+                "username": "another",
+                "email": "ALICE@EXAMPLE.COM",
+                "password": "another-strong-password",
+            },
+        )
+        self.assertEqual(response.headers["Location"], "/register")
+        with self.app.app_context():
+            self.assertEqual(User.query.count(), 1)
+
+    def test_registration_rejects_invalid_username_email_and_short_password(self):
+        cases = (
+            {
+                "username": "x",
+                "email": "valid@example.com",
+                "password": "a-strong-password",
+            },
+            {
+                "username": "valid_user",
+                "email": "invalid-email",
+                "password": "a-strong-password",
+            },
+            {
+                "username": "valid_user",
+                "email": "valid@example.com",
+                "password": "short",
+            },
+        )
+        for data in cases:
+            with self.subTest(data=data):
+                client = self.app.test_client()
+                response = client.post("/register", data=data)
+                self.assertEqual(response.headers["Location"], "/register")
+
+        with self.app.app_context():
+            self.assertEqual(User.query.count(), 1)
+
+    def test_login_accepts_email_and_rejects_incorrect_password(self):
+        client = self.app.test_client()
+        response = client.post(
+            "/login",
+            data={
+                "username": "ALICE@EXAMPLE.COM",
+                "password": "a-strong-password-123",
+            },
+        )
+        self.assertEqual(response.headers["Location"], "/")
+        self.assertIn(b"alice", client.get("/").data)
+
+        client.post("/logout")
+        response = client.post(
+            "/login",
+            data={"username": "alice", "password": "wrong-password"},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Invalid username/email or password.", response.data)
+
+    def test_login_rejects_external_next_redirect(self):
+        for unsafe_next in ("https://example.com", "//example.com", "http://["):
+            with self.subTest(next=unsafe_next):
+                client = self.app.test_client()
+                response = client.post(
+                    "/login",
+                    query_string={"next": unsafe_next},
+                    data={
+                        "username": "alice",
+                        "password": "a-strong-password-123",
+                    },
+                )
+                self.assertEqual(response.headers["Location"], "/")
+
+    def test_logout_ends_session_and_protected_library_redirects_to_login(self):
+        response = self.client.post("/logout")
+        self.assertEqual(response.headers["Location"], "/login")
+
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login?next=", response.headers["Location"])
+        login_page = self.client.get(response.headers["Location"])
+        self.assertEqual(login_page.status_code, 200)
+        self.assertIn(b"Log In", login_page.data)
+        self.assertIn(b"Register", login_page.data)
+
+    def test_post_routes_reject_requests_without_csrf_token(self):
+        self.app.config["WTF_CSRF_ENABLED"] = True
+        try:
+            response = self.client.post("/library/add", data={"title": "No token"})
+        finally:
+            self.app.config["WTF_CSRF_ENABLED"] = False
+
+        self.assertEqual(response.status_code, 400)
+        with self.app.app_context():
+            self.assertEqual(Game.query.count(), 0)
+
+    def test_library_data_is_isolated_between_accounts(self):
+        self.client.post("/library/add", data={"title": "Shared Game"})
+        with self.app.app_context():
+            entry = LibraryEntry.query.one()
+            alice_entry_id = entry.id
+
+        bob_client = self.app.test_client()
+        bob_client.post(
+            "/register",
+            data={
+                "username": "bob",
+                "email": "bob@example.com",
+                "password": "another-strong-password-123",
+            },
+        )
+        self.assertNotIn(b"Shared Game", bob_client.get("/").data)
+
+        forbidden_rating = bob_client.get(f"/library/{alice_entry_id}/rating")
+        self.assertEqual(forbidden_rating.status_code, 302)
+        self.assertEqual(forbidden_rating.headers["Location"], "/")
+        bob_client.post(f"/library/{alice_entry_id}/remove")
+
+        with self.app.app_context():
+            alice_entry = db.session.get(LibraryEntry, alice_entry_id)
+            self.assertIsNotNone(alice_entry)
+            self.assertEqual(alice_entry.user.username, "alice")
+
+        self.assertIn(b"Shared Game", self.client.get("/").data)
+        bob_client.post(
+            "/library/add",
+            data={
+                "title": "Shared Game",
+                "Gameplay": "10",
+                "Story": "10",
+                "Graphics": "10",
+                "Music": "10",
+                "Difficulty": "10",
+            },
+        )
+        self.assertIn(b"Overall: 10.0/10", bob_client.get("/").data)
+        with self.app.app_context():
+            self.assertEqual(Game.query.filter_by(title="Shared Game").count(), 1)
+            self.assertEqual(LibraryEntry.query.count(), 2)
+            self.assertEqual(Rating.query.count(), 1)
+            self.assertEqual(
+                LibraryEntry.query.filter_by(user_id=self.user_id).one().rating,
+                None,
+            )
 
     def test_homepage_displays_added_games(self):
         self.client.post("/library/add", data={"title": "Example Game"})
@@ -455,7 +644,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.headers["Location"], "/")
 
-    def test_adding_game_saves_it_to_demo_users_library(self):
+    def test_adding_game_saves_it_to_signed_in_users_library(self):
         response = self.client.post(
             "/library/add", data={"title": "  Example Game  "}
         )
@@ -467,10 +656,9 @@ class AppTests(unittest.TestCase):
         self.assertIn(b"<strong>Example Game</strong>", library_page.data)
 
         with self.app.app_context():
-            demo_user = User.query.filter_by(username="demo").one()
             game = Game.query.filter_by(title="Example Game").one()
             entry = LibraryEntry.query.one()
-            self.assertEqual(entry.user_id, demo_user.id)
+            self.assertEqual(entry.user_id, self.user_id)
             self.assertEqual(entry.game_id, game.id)
 
     def test_adding_duplicate_game_does_not_duplicate_library_entry(self):
@@ -537,6 +725,10 @@ class AppTests(unittest.TestCase):
             self.assertEqual(Game.query.count(), 1)
 
     def test_init_db_creates_foundation_tables(self):
+        with self.app.app_context():
+            db.session.delete(db.session.get(User, self.user_id))
+            db.session.commit()
+
         result = self.app.test_cli_runner().invoke(args=["init-db"])
         self.assertEqual(result.exit_code, 0, result.output)
 
@@ -545,7 +737,7 @@ class AppTests(unittest.TestCase):
                 set(db.inspect(db.engine).get_table_names()),
                 {"game", "library_entry", "rating", "rating_criterion", "user"},
             )
-            self.assertIsNotNone(User.query.filter_by(username="demo").first())
+            self.assertEqual(User.query.count(), 0)
 
     def test_init_db_upgrades_existing_category_notes_schema(self):
         self.client.post("/library/add", data={"title": "Existing Game"})
