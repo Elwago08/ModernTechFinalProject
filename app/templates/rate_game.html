@@ -25,8 +25,35 @@
         {% endif %}
       {% endwith %}
 
-      <form action="{{ url_for('save_game_rating', entry_id=entry.id) }}" method="post">
+      <form
+        action="{{ url_for('save_game_rating', entry_id=entry.id) }}"
+        method="post"
+        enctype="multipart/form-data"
+      >
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if entry.image_data %}
+          <p>Current picture:</p>
+          <img
+            class="game-thumbnail"
+            src="{{ url_for('library_entry_image', entry_id=entry.id) }}"
+            alt="Current picture for {{ entry.game.title }}"
+            width="48"
+            height="48"
+          >
+        {% endif %}
+        <label for="image">Game picture (optional)</label>
+        <div class="form-row">
+          <input
+            id="image"
+            name="image"
+            type="file"
+            accept="image/png,image/jpeg,image/gif,image/webp"
+          >
+        </div>
+        <p class="status">
+          Select a PNG, JPEG, GIF, or WebP picture up to 3 MB to add or replace
+          the current picture. Leave blank to keep it unchanged.
+        </p>
         {% for category in categories %}
           <div class="rating-field">
             <label for="score-{{ loop.index }}">{{ category }}</label>

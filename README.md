@@ -31,7 +31,9 @@ are associated with your account; another account cannot view or edit them.
 3. Open the home page to see your personal library.
 4. Select **Add a game** and enter a title. You can optionally select a PNG,
    JPEG, GIF, or WebP picture (up to 3 MB); the app resizes it for your library
-   and stores it with your library entry. Category scores are optional, but
+   and stores it with your library entry. To add or replace a picture later,
+   select **Rate game** or **Edit rating** and choose a new picture. Category
+   scores are optional, but
    either leave all five blank or provide a score from 1 to 10 for each.
    Category notes and the overall note are also optional and can be entered
    even when no scores are provided.

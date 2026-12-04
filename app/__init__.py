@@ -506,6 +506,12 @@ def create_app(test_config=None):
             flash("That game is not in your library.", "error")
             return redirect(url_for("index"))
 
+        try:
+            image_data = _process_game_image(request.files.get("image"))
+        except ValueError as error:
+            flash(str(error), "error")
+            return redirect(url_for("rate_game_form", entry_id=entry.id))
+
         score_values = {
             category: request.form.get(category, "").strip()
             for category in RATING_CATEGORIES
@@ -540,6 +546,9 @@ def create_app(test_config=None):
                 return redirect(url_for("rate_game_form", entry_id=entry.id))
             scores[category] = score
 
+        if image_data is not None:
+            entry.image_data = image_data
+
         rating = entry.rating
         if rating is None and (scores or overall_notes or any(category_notes.values())):
             rating = Rating(library_entry=entry)
@@ -571,7 +580,13 @@ def create_app(test_config=None):
                 db.session.delete(rating)
 
         db.session.commit()
-        flash(f"Saved ratings and notes for {entry.game.title}.", "success")
+        if image_data is not None:
+            flash(
+                f"Saved the picture, ratings, and notes for {entry.game.title}.",
+                "success",
+            )
+        else:
+            flash(f"Saved ratings and notes for {entry.game.title}.", "success")
         return redirect(url_for("index"))
 
     @app.post("/library/<int:entry_id>/remove")
