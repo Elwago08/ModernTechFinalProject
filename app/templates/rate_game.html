@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Rate {{ entry.game.title }} - Game Ratings</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="{{ url_for('static', filename='image-preview.js') }}" defer></script>
   </head>
   <body>
     <main>
@@ -48,8 +49,17 @@
             name="image"
             type="file"
             accept="image/png,image/jpeg,image/gif,image/webp"
+            data-image-preview-input
           >
         </div>
+        <img
+          class="game-thumbnail image-preview"
+          data-image-preview
+          alt="Preview of selected replacement picture"
+          width="48"
+          height="48"
+          hidden
+        >
         <p class="status">
           Select a PNG, JPEG, GIF, or WebP picture up to 3 MB to add or replace
           the current picture. Leave blank to keep it unchanged.

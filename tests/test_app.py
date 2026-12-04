@@ -283,6 +283,9 @@ class AppTests(unittest.TestCase):
         self.assertIn(b'name="title"', response.data)
         self.assertIn(b'name="image"', response.data)
         self.assertIn(b'enctype="multipart/form-data"', response.data)
+        self.assertIn(b"data-image-preview-input", response.data)
+        self.assertIn(b"data-image-preview", response.data)
+        self.assertIn(b"image-preview.js", response.data)
         self.assertIn(b"Back to library", response.data)
         for category in ("Gameplay", "Story", "Graphics", "Music", "Difficulty"):
             self.assertIn(category.encode(), response.data)
@@ -582,6 +585,8 @@ class AppTests(unittest.TestCase):
         self.assertIn(b'name="overall_notes"', response.data)
         self.assertIn(b'name="image"', response.data)
         self.assertIn(b'enctype="multipart/form-data"', response.data)
+        self.assertIn(b"data-image-preview-input", response.data)
+        self.assertIn(b"data-image-preview", response.data)
 
     def test_saving_rating_form_adds_picture_to_existing_entry(self):
         self.client.post("/library/add", data={"title": "Example Game"})
