@@ -13,7 +13,10 @@
         <a href="{{ url_for('index') }}">Back to library</a>
       </nav>
       <h1>Add a Game</h1>
-      <p>Ratings and notes are optional. Leave all scores blank or score all five categories.</p>
+      <p>
+        Pictures, ratings, and notes are optional. Leave all scores blank or
+        score all five categories.
+      </p>
 
       {% with messages = get_flashed_messages(with_categories=true) %}
         {% if messages %}
@@ -25,12 +28,29 @@
         {% endif %}
       {% endwith %}
 
-      <form action="{{ url_for('add_game') }}" method="post">
+      <form
+        action="{{ url_for('add_game') }}"
+        method="post"
+        enctype="multipart/form-data"
+      >
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label for="title">Game name</label>
         <div class="form-row">
           <input id="title" name="title" type="text" maxlength="200" required>
         </div>
+        <label for="image">Game picture (optional)</label>
+        <div class="form-row">
+          <input
+            id="image"
+            name="image"
+            type="file"
+            accept="image/png,image/jpeg,image/gif,image/webp"
+          >
+        </div>
+        <p class="status">
+          PNG, JPEG, GIF, or WebP; up to 3 MB. Pictures are resized for the
+          library.
+        </p>
         <fieldset>
           <legend>Ratings (optional)</legend>
           {% for category in categories %}

@@ -1,8 +1,18 @@
+from io import BytesIO
 import os
 import re
 from urllib.parse import urlsplit
 
-from flask import Flask, flash, redirect, render_template, request, url_for
+from flask import (
+    Flask,
+    abort,
+    flash,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    url_for,
+)
 from flask_login import (
     LoginManager,
     current_user,
@@ -12,6 +22,7 @@ from flask_login import (
 )
 from flask_sqlalchemy import SQLAlchemy
 from flask_wtf.csrf import CSRFProtect
+from PIL import Image, UnidentifiedImageError
 from sqlalchemy import func, inspect, or_
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -19,6 +30,8 @@ from werkzeug.security import check_password_hash, generate_password_hash
 db = SQLAlchemy()
 login_manager = LoginManager()
 csrf = CSRFProtect()
+MAX_GAME_IMAGE_BYTES = 3 * 1024 * 1024
+IMAGE_REQUEST_OVERHEAD_BYTES = 64 * 1024
 
 
 @login_manager.user_loader
@@ -81,6 +94,50 @@ def _upgrade_rating_criterion_notes():
             connection.commit()
 
 
+def _upgrade_library_entry_image():
+    from app.models import LibraryEntry
+
+    columns = {
+        column["name"]
+        for column in inspect(db.engine).get_columns("library_entry")
+    }
+    if "image_data" in columns:
+        return
+
+    image_type = LibraryEntry.__table__.c.image_data.type.compile(
+        dialect=db.engine.dialect
+    )
+    with db.engine.begin() as connection:
+        connection.exec_driver_sql(
+            f"ALTER TABLE library_entry ADD COLUMN image_data {image_type}"
+        )
+
+
+def _process_game_image(upload):
+    if upload is None or not upload.filename:
+        return None
+
+    try:
+        upload.stream.seek(0, os.SEEK_END)
+        if upload.stream.tell() > MAX_GAME_IMAGE_BYTES:
+            raise ValueError("Images must be 3 MB or smaller.")
+        upload.stream.seek(0)
+
+        with Image.open(upload.stream) as image:
+            if image.format not in {"GIF", "JPEG", "PNG", "WEBP"}:
+                raise ValueError("Choose a PNG, JPEG, GIF, or WebP image.")
+            if image.width * image.height > 16_000_000:
+                raise ValueError("Images must be 16 megapixels or smaller.")
+
+            image.seek(0)
+            image.thumbnail((256, 256))
+            output = BytesIO()
+            image.convert("RGBA").save(output, format="PNG", optimize=True)
+            return output.getvalue()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
+        raise ValueError("Upload a valid image file.") from error
+
+
 def create_app(test_config=None):
     app = Flask(__name__, instance_relative_config=True)
     app.config.from_mapping(
@@ -95,6 +152,7 @@ def create_app(test_config=None):
             "SESSION_COOKIE_SECURE", ""
         ).lower()
         in {"1", "true"},
+        MAX_CONTENT_LENGTH=MAX_GAME_IMAGE_BYTES + IMAGE_REQUEST_OVERHEAD_BYTES,
     )
 
     if test_config is not None:
@@ -115,6 +173,7 @@ def create_app(test_config=None):
     def init_db():
         db.create_all()
         _upgrade_rating_criterion_notes()
+        _upgrade_library_entry_image()
         print("Initialized the database. Register an account to get started.")
 
     @app.get("/register")
@@ -285,6 +344,18 @@ def create_app(test_config=None):
 
         return render_template("add_game.html", categories=RATING_CATEGORIES)
 
+    @app.get("/library/<int:entry_id>/image")
+    @login_required
+    def library_entry_image(entry_id):
+        from app.models import LibraryEntry
+
+        entry = LibraryEntry.query.filter_by(
+            id=entry_id, user_id=current_user.id
+        ).first()
+        if entry is None or entry.image_data is None:
+            abort(404)
+        return send_file(BytesIO(entry.image_data), mimetype="image/png")
+
     @app.post("/library/add")
     @login_required
     def add_game():
@@ -302,6 +373,12 @@ def create_app(test_config=None):
             return redirect(url_for("add_game_form"))
         if len(title) > 200:
             flash("Game names must be 200 characters or fewer.", "error")
+            return redirect(url_for("add_game_form"))
+
+        try:
+            image_data = _process_game_image(request.files.get("image"))
+        except ValueError as error:
+            flash(str(error), "error")
             return redirect(url_for("add_game_form"))
 
         category_values = {
@@ -346,10 +423,20 @@ def create_app(test_config=None):
             user_id=current_user.id, game_id=game.id
         ).first()
         if existing_entry is not None:
+            if image_data is not None:
+                existing_entry.image_data = image_data
+                db.session.commit()
+                flash(
+                    f"{game.title} is already in your library; its picture was updated.",
+                    "info",
+                )
+                return redirect(url_for("index"))
             flash(f"{game.title} is already in your library.", "info")
             return redirect(url_for("index"))
 
-        entry = LibraryEntry(user=current_user, game=game)
+        entry = LibraryEntry(
+            user=current_user, game=game, image_data=image_data
+        )
         db.session.add(entry)
         if scores or overall_notes or any(category_notes.values()):
             entry.rating = Rating(
