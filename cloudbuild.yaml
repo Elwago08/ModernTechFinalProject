@@ -58,6 +58,7 @@ steps:
       - --port=8080
       - --add-cloudsql-instances=${_INSTANCE_CONNECTION_NAME}
       - --set-secrets=DATABASE_URL=${_DATABASE_URL_SECRET}:latest,SECRET_KEY=${_SECRET_KEY_SECRET}:latest
+      - --update-env-vars=SESSION_COOKIE_SECURE=true
 
 images:
   - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE}:$BUILD_ID

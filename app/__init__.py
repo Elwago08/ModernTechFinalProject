@@ -1,12 +1,35 @@
 import os
+import re
+from urllib.parse import urlsplit
 
 from flask import Flask, flash, redirect, render_template, request, url_for
+from flask_login import (
+    LoginManager,
+    current_user,
+    login_required,
+    login_user,
+    logout_user,
+)
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import func, inspect
-from werkzeug.security import generate_password_hash
-from secrets import token_urlsafe
+from flask_wtf.csrf import CSRFProtect
+from sqlalchemy import func, inspect, or_
+from sqlalchemy.exc import IntegrityError
+from werkzeug.security import check_password_hash, generate_password_hash
 
 db = SQLAlchemy()
+login_manager = LoginManager()
+csrf = CSRFProtect()
+
+
+@login_manager.user_loader
+def load_user(user_id):
+    from app.models import User
+
+    try:
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        return None
+    return db.session.get(User, user_id)
 
 
 def _upgrade_rating_criterion_notes():
@@ -66,6 +89,12 @@ def create_app(test_config=None):
             "DATABASE_URL", "sqlite:///project.db"
         ),
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=os.environ.get(
+            "SESSION_COOKIE_SECURE", ""
+        ).lower()
+        in {"1", "true"},
     )
 
     if test_config is not None:
@@ -73,6 +102,12 @@ def create_app(test_config=None):
 
     os.makedirs(app.instance_path, exist_ok=True)
     db.init_app(app)
+    login_manager.login_view = "login_form"
+    login_manager.login_message = "Please log in to access your library."
+    login_manager.login_message_category = "info"
+    login_manager.session_protection = "strong"
+    login_manager.init_app(app)
+    csrf.init_app(app)
 
     from app import models  # noqa: F401
 
@@ -80,31 +115,127 @@ def create_app(test_config=None):
     def init_db():
         db.create_all()
         _upgrade_rating_criterion_notes()
+        print("Initialized the database. Register an account to get started.")
+
+    @app.get("/register")
+    def register_form():
+        if current_user.is_authenticated:
+            return redirect(url_for("index"))
+        return render_template("register.html")
+
+    @app.post("/register")
+    def register():
         from app.models import User
 
-        demo_user = User.query.filter_by(username="demo").first()
-        if demo_user is None:
-            db.session.add(
-                User(
-                    username="demo",
-                    email="demo@example.test",
-                    password_hash=generate_password_hash(token_urlsafe(32)),
-                )
+        if current_user.is_authenticated:
+            return redirect(url_for("index"))
+
+        username = request.form.get("username", "").strip().lower()
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+
+        if not re.fullmatch(r"[a-z0-9_]{3,30}", username):
+            flash(
+                "Usernames must be 3–30 characters using letters, numbers, or underscores.",
+                "error",
             )
+            return redirect(url_for("register_form"))
+        if (
+            len(email) > 254
+            or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email)
+        ):
+            flash("Enter a valid email address.", "error")
+            return redirect(url_for("register_form"))
+        if len(password) < 12:
+            flash("Password must be at least 12 characters.", "error")
+            return redirect(url_for("register_form"))
+        if len(password) > 256:
+            flash("Password must be 256 characters or fewer.", "error")
+            return redirect(url_for("register_form"))
+
+        if User.query.filter(
+            or_(
+                func.lower(User.username) == username,
+                func.lower(User.email) == email,
+            )
+        ).first():
+            flash("That username or email is already registered.", "error")
+            return redirect(url_for("register_form"))
+
+        user = User(
+            username=username,
+            email=email,
+            password_hash=generate_password_hash(password),
+        )
+        db.session.add(user)
+        try:
             db.session.commit()
-        print("Initialized the database.")
+        except IntegrityError:
+            db.session.rollback()
+            flash("That username or email is already registered.", "error")
+            return redirect(url_for("register_form"))
+
+        login_user(user)
+        flash("Your account has been created.", "success")
+        return redirect(url_for("index"))
+
+    @app.get("/login")
+    def login_form():
+        if current_user.is_authenticated:
+            return redirect(url_for("index"))
+        return render_template("login.html")
+
+    @app.post("/login")
+    def login():
+        from app.models import User
+
+        if current_user.is_authenticated:
+            return redirect(url_for("index"))
+
+        identifier = request.form.get("username", "").strip().lower()
+        password = request.form.get("password", "")
+        user = User.query.filter(
+            or_(
+                func.lower(User.username) == identifier,
+                func.lower(User.email) == identifier,
+            )
+        ).first()
+        if user is None or not check_password_hash(user.password_hash, password):
+            flash("Invalid username/email or password.", "error")
+            return redirect(url_for("login_form"))
+
+        login_user(user)
+        next_url = request.args.get("next", "")
+        try:
+            parsed_next = urlsplit(next_url)
+            safe_next = (
+                next_url.startswith("/")
+                and not next_url.startswith("//")
+                and "\\" not in next_url
+                and not parsed_next.scheme
+                and not parsed_next.netloc
+            )
+        except ValueError:
+            safe_next = False
+        if not safe_next:
+            next_url = url_for("index")
+        return redirect(next_url)
+
+    @app.post("/logout")
+    @login_required
+    def logout():
+        logout_user()
+        flash("You have been logged out.", "success")
+        return redirect(url_for("login_form"))
 
     @app.get("/")
+    @login_required
     def index():
-        from app.models import Game, LibraryEntry, User
-
-        demo_user = User.query.filter_by(username="demo").first()
-        if demo_user is None:
-            return "Database not initialized. Run `flask --app run.py init-db`.", 503
+        from app.models import Game, LibraryEntry
 
         search_term = request.args.get("q", "").strip()
         library_query = LibraryEntry.query.join(Game).filter(
-            LibraryEntry.user_id == demo_user.id
+            LibraryEntry.user_id == current_user.id
         )
         if search_term:
             library_query = library_query.filter(
@@ -120,19 +251,17 @@ def create_app(test_config=None):
         )
 
     @app.get("/library")
+    @login_required
     def library():
         return redirect(url_for("index"))
 
     @app.get("/library/<int:entry_id>/rating")
+    @login_required
     def view_game_rating(entry_id):
-        from app.models import LibraryEntry, RATING_CATEGORIES, User
-
-        demo_user = User.query.filter_by(username="demo").first()
-        if demo_user is None:
-            return "Database not initialized. Run `flask --app run.py init-db`.", 503
+        from app.models import LibraryEntry, RATING_CATEGORIES
 
         entry = LibraryEntry.query.filter_by(
-            id=entry_id, user_id=demo_user.id
+            id=entry_id, user_id=current_user.id
         ).first()
         if entry is None:
             flash("That game is not in your library.", "error")
@@ -150,12 +279,14 @@ def create_app(test_config=None):
         )
 
     @app.get("/library/add")
+    @login_required
     def add_game_form():
         from app.models import RATING_CATEGORIES
 
         return render_template("add_game.html", categories=RATING_CATEGORIES)
 
     @app.post("/library/add")
+    @login_required
     def add_game():
         from app.models import (
             Game,
@@ -163,7 +294,6 @@ def create_app(test_config=None):
             Rating,
             RatingCriterion,
             RATING_CATEGORIES,
-            User,
         )
 
         title = request.form.get("title", "").strip()
@@ -206,10 +336,6 @@ def create_app(test_config=None):
                     return redirect(url_for("add_game_form"))
                 scores[category] = score
 
-        demo_user = User.query.filter_by(username="demo").first()
-        if demo_user is None:
-            return "Database not initialized. Run `flask --app run.py init-db`.", 503
-
         game = Game.query.filter(func.lower(Game.title) == title.lower()).first()
         if game is None:
             game = Game(title=title)
@@ -217,13 +343,13 @@ def create_app(test_config=None):
             db.session.flush()
 
         existing_entry = LibraryEntry.query.filter_by(
-            user_id=demo_user.id, game_id=game.id
+            user_id=current_user.id, game_id=game.id
         ).first()
         if existing_entry is not None:
             flash(f"{game.title} is already in your library.", "info")
             return redirect(url_for("index"))
 
-        entry = LibraryEntry(user=demo_user, game=game)
+        entry = LibraryEntry(user=current_user, game=game)
         db.session.add(entry)
         if scores or overall_notes or any(category_notes.values()):
             entry.rating = Rating(
@@ -251,15 +377,12 @@ def create_app(test_config=None):
         return redirect(url_for("index"))
 
     @app.get("/library/<int:entry_id>/rate")
+    @login_required
     def rate_game_form(entry_id):
-        from app.models import LibraryEntry, RATING_CATEGORIES, User
-
-        demo_user = User.query.filter_by(username="demo").first()
-        if demo_user is None:
-            return "Database not initialized. Run `flask --app run.py init-db`.", 503
+        from app.models import LibraryEntry, RATING_CATEGORIES
 
         entry = LibraryEntry.query.filter_by(
-            id=entry_id, user_id=demo_user.id
+            id=entry_id, user_id=current_user.id
         ).first()
         if entry is None:
             flash("That game is not in your library.", "error")
@@ -285,15 +408,12 @@ def create_app(test_config=None):
         )
 
     @app.post("/library/<int:entry_id>/rate")
+    @login_required
     def save_game_rating(entry_id):
-        from app.models import LibraryEntry, Rating, RatingCriterion, RATING_CATEGORIES, User
-
-        demo_user = User.query.filter_by(username="demo").first()
-        if demo_user is None:
-            return "Database not initialized. Run `flask --app run.py init-db`.", 503
+        from app.models import LibraryEntry, Rating, RatingCriterion, RATING_CATEGORIES
 
         entry = LibraryEntry.query.filter_by(
-            id=entry_id, user_id=demo_user.id
+            id=entry_id, user_id=current_user.id
         ).first()
         if entry is None:
             flash("That game is not in your library.", "error")
@@ -368,15 +488,12 @@ def create_app(test_config=None):
         return redirect(url_for("index"))
 
     @app.post("/library/<int:entry_id>/remove")
+    @login_required
     def remove_game(entry_id):
-        from app.models import LibraryEntry, User
-
-        demo_user = User.query.filter_by(username="demo").first()
-        if demo_user is None:
-            return "Database not initialized. Run `flask --app run.py init-db`.", 503
+        from app.models import LibraryEntry
 
         entry = LibraryEntry.query.filter_by(
-            id=entry_id, user_id=demo_user.id
+            id=entry_id, user_id=current_user.id
         ).first()
         if entry is None:
             flash("That game is not in your library.", "error")
