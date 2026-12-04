@@ -46,6 +46,16 @@
             {% for entry in library_entries %}
               <li>
                 <div class="game-details">
+                  {% if entry.image_data %}
+                    <img
+                      class="game-thumbnail"
+                      src="{{ url_for('library_entry_image', entry_id=entry.id) }}"
+                      alt=""
+                      width="48"
+                      height="48"
+                      loading="lazy"
+                    >
+                  {% endif %}
                   <strong>{{ entry.game.title }}</strong>
                   {% if entry.rating and entry.rating.overall_score is not none %}
                     <span class="overall-rating">Overall: {{ "%.1f"|format(entry.rating.overall_score) }}/10</span>

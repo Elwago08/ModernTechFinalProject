@@ -137,6 +137,14 @@ button {
   flex-wrap: wrap;
 }
 
+.game-thumbnail {
+  width: 3rem;
+  height: 3rem;
+  flex: 0 0 3rem;
+  object-fit: cover;
+  border-radius: 0.4rem;
+}
+
 .overall-rating {
   font-weight: 600;
 }

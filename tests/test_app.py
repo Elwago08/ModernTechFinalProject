@@ -1,10 +1,14 @@
+from io import BytesIO
 import tempfile
 import unittest
 from pathlib import Path
 
-from app import create_app, db
+from PIL import Image
+
+from app import _process_game_image, create_app, db
 from app.models import Game, LibraryEntry, Rating, RatingCriterion, User
 from werkzeug.security import check_password_hash
+from werkzeug.datastructures import FileStorage
 
 
 class AppTests(unittest.TestCase):
@@ -39,6 +43,13 @@ class AppTests(unittest.TestCase):
             db.drop_all()
             db.engine.dispose()
         self.temp_dir.cleanup()
+
+    @staticmethod
+    def png_upload(size=(512, 256)):
+        image_data = BytesIO()
+        Image.new("RGB", size, color=(30, 80, 120)).save(image_data, format="PNG")
+        image_data.seek(0)
+        return image_data
 
     def test_homepage_loads(self):
         response = self.client.get("/")
@@ -270,11 +281,89 @@ class AppTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'name="title"', response.data)
+        self.assertIn(b'name="image"', response.data)
+        self.assertIn(b'enctype="multipart/form-data"', response.data)
         self.assertIn(b"Back to library", response.data)
         for category in ("Gameplay", "Story", "Graphics", "Music", "Difficulty"):
             self.assertIn(category.encode(), response.data)
             self.assertIn(f'name="{category}_notes"'.encode(), response.data)
         self.assertIn(b'name="overall_notes"', response.data)
+
+    def test_adding_game_with_picture_shows_resized_library_icon(self):
+        response = self.client.post(
+            "/library/add",
+            data={
+                "title": "Illustrated Game",
+                "image": (self.png_upload(), "cover.png"),
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        homepage = self.client.get("/")
+        self.assertIn(b'class="game-thumbnail"', homepage.data)
+        with self.app.app_context():
+            entry = LibraryEntry.query.one()
+            entry_id = entry.id
+            self.assertTrue(entry.image_data.startswith(b"\x89PNG\r\n\x1a\n"))
+
+        image_response = self.client.get(f"/library/{entry_id}/image")
+        self.assertEqual(image_response.status_code, 200)
+        self.assertEqual(image_response.mimetype, "image/png")
+        with Image.open(BytesIO(image_response.data)) as image:
+            self.assertEqual(image.size, (256, 128))
+
+    def test_invalid_picture_upload_is_rejected(self):
+        response = self.client.post(
+            "/library/add",
+            data={
+                "title": "Invalid Picture Game",
+                "image": (BytesIO(b"not an image"), "cover.png"),
+            },
+        )
+
+        self.assertEqual(response.headers["Location"], "/library/add")
+        add_page = self.client.get(response.headers["Location"])
+        self.assertIn(b"Upload a valid image file", add_page.data)
+        with self.app.app_context():
+            self.assertEqual(Game.query.count(), 0)
+            self.assertEqual(LibraryEntry.query.count(), 0)
+
+    def test_picture_larger_than_three_megabytes_is_rejected(self):
+        upload = FileStorage(
+            stream=BytesIO(b"x" * (3 * 1024 * 1024 + 1)),
+            filename="large.png",
+        )
+
+        with self.assertRaisesRegex(ValueError, "3 MB or smaller"):
+            _process_game_image(upload)
+
+    def test_uploaded_picture_is_private_to_its_library_account(self):
+        self.client.post(
+            "/library/add",
+            data={
+                "title": "Private Cover Game",
+                "image": (self.png_upload(), "cover.png"),
+            },
+        )
+        with self.app.app_context():
+            entry_id = LibraryEntry.query.one().id
+
+        bob_client = self.app.test_client()
+        bob_client.post(
+            "/register",
+            data={
+                "username": "bob",
+                "email": "bob@example.com",
+                "password": "another-strong-password-123",
+            },
+        )
+
+        self.assertEqual(
+            bob_client.get(f"/library/{entry_id}/image").status_code, 404
+        )
+        self.assertEqual(
+            self.client.get(f"/library/{entry_id}/image").status_code, 200
+        )
 
     def test_adding_game_with_scores_saves_rating_and_average(self):
         response = self.client.post(
@@ -738,6 +827,23 @@ class AppTests(unittest.TestCase):
                 {"game", "library_entry", "rating", "rating_criterion", "user"},
             )
             self.assertEqual(User.query.count(), 0)
+
+    def test_init_db_adds_image_column_to_existing_library_entry_table(self):
+        with self.app.app_context():
+            with db.engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "ALTER TABLE library_entry DROP COLUMN image_data"
+                )
+
+        result = self.app.test_cli_runner().invoke(args=["init-db"])
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        with self.app.app_context():
+            columns = {
+                column["name"]
+                for column in db.inspect(db.engine).get_columns("library_entry")
+            }
+            self.assertIn("image_data", columns)
 
     def test_init_db_upgrades_existing_category_notes_schema(self):
         self.client.post("/library/add", data={"title": "Existing Game"})

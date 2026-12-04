@@ -7,6 +7,7 @@ A Flask application for keeping a game library and recording personal ratings.
 - Register with an individual account and log in/out.
 - Keep each user's game library and ratings private to that account.
 - Add games to a personal library.
+- Optionally upload a game picture to show as a small icon in that user's library.
 - Optionally rate a game when adding it, or add/edit its rating later.
 - Score Gameplay, Story, Graphics, Music, and Difficulty from 1 to 10.
 - Calculate an overall score as the average of the five category scores.
@@ -28,7 +29,9 @@ are associated with your account; another account cannot view or edit them.
    12 characters.
 2. Log in using your username or email and password.
 3. Open the home page to see your personal library.
-4. Select **Add a game** and enter a title. Category scores are optional, but
+4. Select **Add a game** and enter a title. You can optionally select a PNG,
+   JPEG, GIF, or WebP picture (up to 3 MB); the app resizes it for your library
+   and stores it with your library entry. Category scores are optional, but
    either leave all five blank or provide a score from 1 to 10 for each.
    Category notes and the overall note are also optional and can be entered
    even when no scores are provided.
