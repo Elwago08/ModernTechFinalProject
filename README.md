@@ -14,10 +14,6 @@ A Flask application for keeping a game library and recording personal ratings.
 - Add optional notes to each category and an overall note.
 - Search the library by a case-insensitive part of a game title.
 
-## Upcoming features
-
-- Password reset and account recovery.
-- Further improvements to the game details and rating experience.
 
 ## Using the application
 
@@ -47,38 +43,6 @@ are associated with your account; another account cannot view or edit them.
    removes its rating and notes, but leaves the game record in the database.
 8. Select **Log out** when you are finished.
 
-## Setup
-
-Requires Python 3.10 or later.
-
-```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python -m flask --app run.py init-db
-python run.py
-```
-
-Open <http://127.0.0.1:5000>. The SQLite database is stored at
-`instance/project.db`. `init-db` can be run again; it creates missing tables
-without erasing existing data. Register an account through the app to get
-started. The default secret key is for local development only. Set the
-`SECRET_KEY` environment variable when deploying. Set
-`SESSION_COOKIE_SECURE=true` when serving the app over HTTPS. To run the tests:
-
-```powershell
-python -m unittest discover -s tests
-```
-
-For databases created by an earlier shared-library version, existing entries
-remain associated with their original account and are not automatically
-assigned to new users. Back up the database before making any manual transfer.
-
-For databases created by an earlier shared-account version of the app,
-`init-db` does not transfer old library entries to newly registered accounts.
-Those entries remain associated with their existing database owner and are
-not shown in any new user's library. Back up the database before making any
-manual data transfer or cleanup.
 
 ## Tech stack
 
