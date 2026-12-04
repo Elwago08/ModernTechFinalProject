@@ -145,6 +145,15 @@ button {
   border-radius: 0.4rem;
 }
 
+.image-preview {
+  display: block;
+  margin-top: 0.75rem;
+}
+
+.image-preview[hidden] {
+  display: none;
+}
+
 .overall-rating {
   font-weight: 600;
 }

@@ -283,6 +283,9 @@ class AppTests(unittest.TestCase):
         self.assertIn(b'name="title"', response.data)
         self.assertIn(b'name="image"', response.data)
         self.assertIn(b'enctype="multipart/form-data"', response.data)
+        self.assertIn(b"data-image-preview-input", response.data)
+        self.assertIn(b"data-image-preview", response.data)
+        self.assertIn(b"image-preview.js", response.data)
         self.assertIn(b"Back to library", response.data)
         for category in ("Gameplay", "Story", "Graphics", "Music", "Difficulty"):
             self.assertIn(category.encode(), response.data)
@@ -580,6 +583,62 @@ class AppTests(unittest.TestCase):
             self.assertIn(category.encode(), response.data)
             self.assertIn(f'name="{category}_notes"'.encode(), response.data)
         self.assertIn(b'name="overall_notes"', response.data)
+        self.assertIn(b'name="image"', response.data)
+        self.assertIn(b'enctype="multipart/form-data"', response.data)
+        self.assertIn(b"data-image-preview-input", response.data)
+        self.assertIn(b"data-image-preview", response.data)
+
+    def test_saving_rating_form_adds_picture_to_existing_entry(self):
+        self.client.post("/library/add", data={"title": "Example Game"})
+        with self.app.app_context():
+            entry_id = LibraryEntry.query.one().id
+
+        response = self.client.post(
+            f"/library/{entry_id}/rate",
+            data={"image": (self.png_upload(), "cover.png")},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        homepage = self.client.get(response.headers["Location"])
+        self.assertIn(
+            b"Saved the picture, ratings, and notes for Example Game.",
+            homepage.data,
+        )
+        self.assertIn(b'class="game-thumbnail"', homepage.data)
+        with self.app.app_context():
+            entry = db.session.get(LibraryEntry, entry_id)
+            self.assertTrue(entry.image_data.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(
+            self.client.get(f"/library/{entry_id}/image").status_code, 200
+        )
+
+    def test_saving_rating_without_new_picture_preserves_existing_picture(self):
+        self.client.post(
+            "/library/add",
+            data={
+                "title": "Example Game",
+                "image": (self.png_upload(), "cover.png"),
+            },
+        )
+        with self.app.app_context():
+            entry = LibraryEntry.query.one()
+            entry_id = entry.id
+            original_image = entry.image_data
+
+        self.client.post(
+            f"/library/{entry_id}/rate",
+            data={category: "8" for category in (
+                "Gameplay",
+                "Story",
+                "Graphics",
+                "Music",
+                "Difficulty",
+            )},
+        )
+
+        with self.app.app_context():
+            entry = db.session.get(LibraryEntry, entry_id)
+            self.assertEqual(entry.image_data, original_image)
 
     def test_saving_rating_persists_category_scores_and_average(self):
         self.client.post("/library/add", data={"title": "Example Game"})
